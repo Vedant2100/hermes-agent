@@ -58,6 +58,7 @@ from agent.subagents.toolsets import (
 from agent.subagents.results import (
     _apply_summary_budget, _build_child_preserving_parent_tools, _run_child_lifecycle, _summarize_tool_arguments,
 )
+from agent.model_metadata import is_local_endpoint
 from tools.registry import tool_error
 
 _ROLES = frozenset({"leaf", "orchestrator"})
@@ -586,6 +587,18 @@ def _settle_refused_transcripts(refused: list[dict[str, Any]], live_deleg_id: Op
     update_manifest_statuses(live_deleg_id, refused, home=live_home, completed=False)
 
 
+def _parallel_children(runnable: list, max_children: int) -> int:
+    """Worker count for one batch. Local servers (Ollama, llama.cpp, LM Studio on loopback or LAN) usually serve one
+    request at a time, so parallel children only queue on the server until their first-byte watchdogs fire and the
+    batch makes no progress. Unless delegation.max_concurrent_children is set explicitly, a batch whose routes are
+    all local runs one child at a time; the batch size limit itself is unchanged."""
+    if delegate_tool_config._load_config().get("max_concurrent_children") is not None:
+        return max_children
+    if runnable and all(is_local_endpoint((r.creds or {}).get("base_url") or "") for r in runnable):
+        return 1
+    return max_children
+
+
 def _oneshot_spawn_budget(parent_agent: Any, requested: int) -> Optional[str]:
     """Charge *requested* children against the finite one-shot session's total (delegation.oneshot_max_children);
     the error text tells the model to do the work inline. Interactive and gateway sessions are never charged."""
@@ -723,7 +736,7 @@ def delegate_task(
     if err:
         return tool_error(err)
     batch = _Batch(
-        task_list, children, parent_agent, creds, context, top_role, max_children,
+        task_list, children, parent_agent, creds, context, top_role, _parallel_children(runnable, max_children),
         live_deleg_id, live_writers, live_paths, *origin, overall_start,
         live_home=_live_home, refused=refused,
     )
