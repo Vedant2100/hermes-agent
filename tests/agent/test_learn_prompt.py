@@ -23,3 +23,12 @@ class TestLearnRegistryWiring:
         cmd = resolve_command("learn")
         assert cmd is not None and cmd.name == "learn"
         assert not cmd.cli_only
+
+
+def test_prompt_covers_agent_transcript_sources():
+    from agent.learn_prompt import build_learn_prompt
+
+    prompt = build_learn_prompt("/data/runs/*.jsonl")
+    assert "Agent transcripts as a source" in prompt
+    assert "Find every human turn, not just the first." in prompt
+    assert "Weigh by outcome." in prompt
